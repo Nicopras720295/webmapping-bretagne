@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebMapping Bretagne - Classification & Analyse Terrain</title>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css"/>
+    
+    <style>
+        body { margin: 0; padding: 0; font-family: 'Segoe UI', sans-serif; display: flex; flex-direction: column; height: 100vh; }
+        #header { padding: 15px; background: #2c3e50; color: white; display: flex; justify-content: space-between; align-items: center; }
+        #map { flex-grow: 1; width: 100%; border-top: 2px solid #34495e; }
+        #description { padding: 15px; background: #fdfdfd; font-size: 0.95em; border-top: 2px solid #bdc3c7; max-height: 200px; overflow-y: auto; }
+        
+        .legend { padding: 12px; background: white; line-height: 1.8em; box-shadow: 0 0 15px rgba(0,0,0,0.2); border-radius: 5px; color: #333; }
+        .legend i { width: 18px; height: 18px; float: left; margin-right: 10px; border: 1px solid #777; border-radius: 3px; cursor: pointer; }
+        .legend-item:hover { background: #f0f0f0; border-radius: 3px; }
+        .btn-geo { background: white; border: 2px solid rgba(0,0,0,0.2); border-radius: 4px; padding: 5px; cursor: pointer; font-size: 1.2em; }
+    </style>
+</head>
+<body>
+
+    <div id="header">
+        <h2 style="margin:0;">Explorateur Dynamique de la Végétation Bretonne</h2>
+        <button class="btn-geo" onclick="locateUser()" title="Ma position">📍</button>
+    </div>
+
+    <div id="map"></div>
+
+    <div id="description">
+        <strong>Contexte du Projet :</strong> 
+        Cette interface exploite un webservice <strong>WMS</strong> (GéoServer) diffusant une classification des strates (Herbe, Landes, Forêts) produite sur des données Sentinel-2. 
+        L'objectif est de mettre en œuvre des outils d'interrogation côté client pour l'aide à la décision sur le terrain.
+        <br><em>Instructions : Utilisez les outils à gauche pour dessiner des zones d'intérêt, cliquez sur la carte pour identifier un pixel, ou changez de fond de carte en haut à droite.</em>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+
+    <script>
+        // --- INITIALISATION ---
+        var map = L.map('map').setView([48.44, -3.80], 12);
+
+        // --- FONDS DE CARTE ---
+        var osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
+        var satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: 'Esri Satellite' });
+
+        // --- COUCHE WMS GEOSERVER ---
+        var wmsStrates = L.tileLayer.wms("https://www.geotests.net/geoserver/DEMBELE/wms", {
+            layers: 'DEMBELE:carte_strates_finale (2)',
+            format: 'image/png',
+            transparent: true,
+            version: '1.1.1',
+            attribution: "Analyse : DEMBELE / SIG Sigma 2026"
+        }).addTo(map);
+
+        // --- GESTIONNAIRE DE COUCHES ---
+        var baseMaps = { "Plan OpenStreetMap": osm, "Vue Satellite": satellite };
+        var overlayMaps = { "Classification (WMS)": wmsStrates };
+        L.control.layers(baseMaps, overlayMaps, {collapsed: false}).addTo(map);
+
+        // --- 1. GÉOLOCALISATION ---
+        function locateUser() {
+            map.locate({setView: true, maxZoom: 15});
+        }
+        map.on('locationfound', function(e) {
+            L.circle(e.latlng, e.accuracy / 2).addTo(map);
+            L.marker(e.latlng).addTo(map).bindPopup("Vous êtes ici (précision " + e.accuracy + "m)").openPopup();
+        });
+        map.on('locationerror', function(e) { alert("Géolocalisation échouée : " + e.message); });
+
+        // --- 2. OUTILS DE DESSIN ---
+        var drawnItems = new L.FeatureGroup().addTo(map);
+        var drawControl = new L.Control.Draw({
+            edit: { featureGroup: drawnItems },
+            draw: { polygon: true, polyline: false, rectangle: true, circle: false, marker: true, circlemarker: false }
+        });
+        map.addControl(drawControl);
+
+        map.on(L.Draw.Event.CREATED, function (event) {
+            var layer = event.layer;
+            drawnItems.addLayer(layer);
+            if (event.layerType === 'polygon' || event.layerType === 'rectangle') {
+                var area = L.GeometryUtil.geodesicArea(layer.getLatLngs()[0]);
+                layer.bindPopup("Surface mesurée : " + (area / 10000).toFixed(2) + " hectares").openPopup();
+            }
+        });
+
+        // --- 3. LÉGENDE (GetLegendGraphic + Texte) ---
+        var legend = L.control({position: 'bottomright'});
+        legend.onAdd = function (map) {
+            var div = L.DomUtil.create('div', 'legend');
+            div.innerHTML = '<strong>Légende</strong><br>';
+            div.innerHTML += '<div class="legend-item" onclick="toggleWMS()"><i style="background: #7cfc00"></i> Herbe </div>';
+            div.innerHTML += '<div class="legend-item" onclick="toggleWMS()"><i style="background: #ff8c00"></i> Landes </div>';
+            div.innerHTML += '<div class="legend-item" onclick="toggleWMS()"><i style="background: #228b22"></i> Forêts </div>';
+            return div;
+        };
+        legend.addTo(map);
+
+        function toggleWMS() {
+            if (map.hasLayer(wmsStrates)) map.removeLayer(wmsStrates);
+            else map.addLayer(wmsStrates);
+        }
+
+        // --- 4. INTERROGATION (GetFeatureInfo) ---
+        map.on('click', function (e) {
+            var point = map.latLngToContainerPoint(e.latlng, map.getZoom());
+            var size = map.getSize();
+            var bounds = map.getBounds();
+            var sw = map.options.crs.project(bounds.getSouthWest());
+            var ne = map.options.crs.project(bounds.getNorthEast());
+
+            var url = "https://www.geotests.net/geoserver/DEMBELE/wms" +
+                "?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetFeatureInfo" +
+                "&LAYERS=DEMBELE:carte_strates_finale (2)&QUERY_LAYERS=DEMBELE:carte_strates_finale (2)" +
+                "&BBOX=" + sw.x + "," + sw.y + "," + ne.x + "," + ne.y +
+                "&FEATURE_COUNT=1&HEIGHT=" + size.y + "&WIDTH=" + size.x +
+                "&FORMAT=image/png&INFO_FORMAT=application/json&SRS=EPSG:3857" +
+                "&X=" + Math.round(point.x) + "&Y=" + Math.round(point.y);
+
+            fetch(url).then(res => res.json()).then(data => {
+                if (data.features && data.features.length > 0) {
+                    var val = data.features[0].properties.GRAY_INDEX;
+                    var label = (val == 2) ? "Herbe" : (val == 3) ? "Landes" : (val == 4) ? "Forêts" : "Indéfini";
+                    L.popup().setLatLng(e.latlng).setContent("<b>Type identifié :</b> " + label).openOn(map);
+                }
+            });
+        });
+    </script>
+</body>
+</html>
